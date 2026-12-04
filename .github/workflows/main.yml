@@ -1,0 +1,147 @@
+name: Build FChub PRX
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld zip unzip
+
+      - name: Download OpenOrbis toolchain
+        run: |
+          mkdir -p $HOME/oo
+          gh release download --repo OpenOrbis/OpenOrbis-PS4-Toolchain --pattern '*linux*' --dir $HOME/oo
+          cd $HOME/oo
+          for f in *.tar.gz; do [ -e "$f" ] && tar xzf "$f"; done || true
+          for f in *.zip; do [ -e "$f" ] && unzip -q "$f"; done || true
+          echo "OO_PS4_TOOLCHAIN=$(dirname $(find $HOME/oo -name link.x | head -n1))" >> $GITHUB_ENV
+
+      - name: Get GoldHEN Plugins SDK
+        run: |
+          git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK $HOME/ghsdk
+          cd $HOME/ghsdk && make || true
+          echo "GOLDHEN_SDK=$HOME/ghsdk" >> $GITHUB_ENV
+
+      - name: Write plugin source
+        run: |
+          mkdir -p src build out/fc_mod
+          cat > src/main.c <<'EOF'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <stdlib.h>
+          #include <orbis/libkernel.h>
+          #include <GoldHEN.h>
+
+          #define MOD_DIR     "/data/GoldHEN/fc_mod"
+          #define CONFIG_PATH MOD_DIR "/config.ini"
+          #define LOG_PATH    MOD_DIR "/fc_mod.log"
+
+          attr_public const char *g_pluginName = "FChub";
+          attr_public const char *g_pluginDesc = "FChub - FC 26 mod engine";
+          attr_public const char *g_pluginAuth = "zokii";
+          attr_public uint32_t   g_pluginVersion = 0x00000100;
+
+          typedef struct {
+              int enabled;
+              int custom_value;
+          } ModConfig;
+
+          static ModConfig g_cfg = {1, 0};
+
+          static void log_line(const char *msg) {
+              FILE *f = fopen(LOG_PATH, "a");
+              if (!f) return;
+              fprintf(f, "%s\n", msg);
+              fclose(f);
+          }
+
+          typedef struct {
+              char unused[45];
+              char message[3075];
+          } NotifyRequest;
+
+          extern int sceKernelSendNotificationRequest(int device, NotifyRequest *req, size_t size, int blocking);
+
+          static void show_notification(const char *msg) {
+              NotifyRequest req;
+              memset(&req, 0, sizeof(req));
+              strncpy(req.message, msg, sizeof(req.message) - 1);
+              sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+          }
+
+          static void load_config(void) {
+              FILE *f = fopen(CONFIG_PATH, "r");
+              if (!f) {
+                  log_line("config.ini not found, using defaults");
+                  return;
+              }
+              char line[128];
+              while (fgets(line, sizeof(line), f)) {
+                  if (line[0] == '#' || line[0] == ';' || line[0] == '\n') continue;
+                  char *eq = strchr(line, '=');
+                  if (!eq) continue;
+                  *eq = 0;
+                  int val = atoi(eq + 1);
+                  if (strcmp(line, "enabled") == 0) g_cfg.enabled = val;
+                  else if (strcmp(line, "custom_value") == 0) g_cfg.custom_value = val;
+              }
+              fclose(f);
+          }
+
+          int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
+              log_line("FChub: plugin_load");
+              show_notification("FChub is loaded successful by zokii :)");
+              load_config();
+              if (!g_cfg.enabled) {
+                  log_line("FChub: disabled in config");
+                  return 0;
+              }
+              /* ضع هنا منطق المود (patches / hooks) حسب إصدار اللعبة */
+              log_line("FChub: loaded OK");
+              return 0;
+          }
+
+          int32_t attr_public plugin_unload(int32_t argc, const char *argv[]) {
+              log_line("FChub: plugin_unload");
+              return 0;
+          }
+
+          int32_t attr_module_hidden module_start(size_t argc, const void *args) { return 0; }
+          int32_t attr_module_hidden module_stop(size_t argc, const void *args) { return 0; }
+          EOF
+
+      - name: Build PRX
+        run: |
+          clang -cc1 -triple x86_64-pc-freebsd-elf -munwind-tables -fuse-init-array \
+            -fPIC -O2 -emit-obj \
+            -isysroot $OO_PS4_TOOLCHAIN -isystem $OO_PS4_TOOLCHAIN/include \
+            -I$GOLDHEN_SDK/include -o build/main.o src/main.c
+          ld.lld build/main.o -m elf_x86_64 -pie --script $OO_PS4_TOOLCHAIN/link.x --eh-frame-hdr \
+            -L$OO_PS4_TOOLCHAIN/lib -L$GOLDHEN_SDK -lc -lkernel -lGoldHEN_Hook \
+            $OO_PS4_TOOLCHAIN/lib/crtlib.o -o build/fc_mod.elf
+          $OO_PS4_TOOLCHAIN/bin/linux/create-fself -in=build/fc_mod.elf \
+            -out=build/fc_mod.oelf --lib=fc_mod.prx --paid 0x3800000000000011
+          ls -la
+
+      - name: Package
+        run: |
+          cp fc_mod.prx out/
+          printf '# FChub config\nenabled=1\ncustom_value=0\n' > out/fc_mod/config.ini
+          printf '[CUSA52342]\n/data/GoldHEN/plugins/fc_mod.prx\n' > out/plugins_example.ini
+          cd out && zip -r ../FChub_release.zip .
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: FChub_release
+          path: FChub_release.zip
+          
