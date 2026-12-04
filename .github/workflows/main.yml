@@ -130,9 +130,8 @@ jobs:
 
       - name: Build PRX
         run: |
-          clang -cc1 -triple x86_64-pc-freebsd-elf -munwind-tables -fuse-init-array \
-            -fPIC -O2 -emit-obj \
-            -isysroot $OO_PS4_TOOLCHAIN -isystem $OO_PS4_TOOLCHAIN/include \
+          clang --target=x86_64-pc-freebsd-elf -fPIC -funwind-tables -fuse-init-array -O2 -c \
+            -nostdlibinc -isystem $OO_PS4_TOOLCHAIN/include \
             -I$GOLDHEN_SDK/include -o build/main.o src/main.c
           ld.lld build/main.o -m elf_x86_64 -pie --script $OO_PS4_TOOLCHAIN/link.x --eh-frame-hdr \
             -L$OO_PS4_TOOLCHAIN/lib -L$GOLDHEN_SDK -lc -lkernel -lGoldHEN_Hook \
