@@ -13,7 +13,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld zip unzip
+          sudo apt-get install -y clang lld llvm zip unzip
 
       - name: Download OpenOrbis toolchain
         run: |
@@ -36,7 +36,7 @@ jobs:
       - name: Get GoldHEN Plugins SDK
         run: |
           git clone --depth 1 https://github.com/GoldHEN/GoldHEN_Plugins_SDK $HOME/ghsdk
-          cd $HOME/ghsdk && make || true
+          cd $HOME/ghsdk && make && ls -la *.a
           echo "GOLDHEN_SDK=$HOME/ghsdk" >> $GITHUB_ENV
 
       - name: Write plugin source
@@ -49,6 +49,13 @@ jobs:
           #include <stdlib.h>
           #include <orbis/libkernel.h>
           #include <GoldHEN.h>
+
+          #ifndef attr_public
+          #define attr_public __attribute__((visibility("default")))
+          #endif
+          #ifndef attr_module_hidden
+          #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
+          #endif
 
           #define MOD_DIR     "/data/GoldHEN/fc_mod"
           #define CONFIG_PATH MOD_DIR "/config.ini"
@@ -74,17 +81,21 @@ jobs:
           }
 
           typedef struct {
-              char unused[45];
-              char message[3075];
+              int32_t type; int32_t reqId; int32_t priority; int32_t msgId;
+              int32_t targetId; int32_t userId; int32_t unk1; int32_t unk2;
+              int32_t appId; int32_t errorNum; int32_t unk3;
+              uint8_t useIconImageUri;
+              char message[1024];
+              char iconImageUri[1024];
+              char unk[1024];
           } NotifyRequest;
-
-          extern int sceKernelSendNotificationRequest(int device, NotifyRequest *req, size_t size, int blocking);
 
           static void show_notification(const char *msg) {
               NotifyRequest req;
               memset(&req, 0, sizeof(req));
+              req.targetId = -1;
               strncpy(req.message, msg, sizeof(req.message) - 1);
-              sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+              sceKernelSendNotificationRequest(0, (OrbisNotificationRequest *)&req, sizeof(req), 0);
           }
 
           static void load_config(void) {
