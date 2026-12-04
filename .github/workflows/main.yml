@@ -18,11 +18,20 @@ jobs:
       - name: Download OpenOrbis toolchain
         run: |
           mkdir -p $HOME/oo
-          gh release download --repo OpenOrbis/OpenOrbis-PS4-Toolchain --pattern '*linux*' --dir $HOME/oo
           cd $HOME/oo
-          for f in *.tar.gz; do [ -e "$f" ] && tar xzf "$f"; done || true
-          for f in *.zip; do [ -e "$f" ] && unzip -q "$f"; done || true
-          echo "OO_PS4_TOOLCHAIN=$(dirname $(find $HOME/oo -name link.x | head -n1))" >> $GITHUB_ENV
+          # حمّل كل ملفات آخر إصدار، وإذا ما فيه ملفات جرّب الإصدارات الأقدم
+          gh release download --repo OpenOrbis/OpenOrbis-PS4-Toolchain --dir . || true
+          if [ -z "$(ls -A .)" ]; then
+            for tag in $(gh release list --repo OpenOrbis/OpenOrbis-PS4-Toolchain --limit 10 --json tagName -q '.[].tagName'); do
+              gh release download "$tag" --repo OpenOrbis/OpenOrbis-PS4-Toolchain --dir . && break || true
+            done
+          fi
+          ls -la
+          for f in *.tar.gz *.tgz; do [ -e "$f" ] && tar xzf "$f"; done || true
+          for f in *.zip; do [ -e "$f" ] && unzip -q -o "$f"; done || true
+          LINKX=$(find $HOME/oo -name link.x | head -n1)
+          if [ -z "$LINKX" ]; then echo "link.x not found. Files:"; find $HOME/oo -maxdepth 3; exit 1; fi
+          echo "OO_PS4_TOOLCHAIN=$(dirname $LINKX)" >> $GITHUB_ENV
 
       - name: Get GoldHEN Plugins SDK
         run: |
